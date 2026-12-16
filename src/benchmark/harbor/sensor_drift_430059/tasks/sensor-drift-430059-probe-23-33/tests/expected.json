@@ -1,0 +1,5 @@
+{
+  "healthy_hypothesis": "excluded",
+  "drift_hypothesis": "feasible",
+  "decision": "inspect_sensor_and_model_assumptions"
+}

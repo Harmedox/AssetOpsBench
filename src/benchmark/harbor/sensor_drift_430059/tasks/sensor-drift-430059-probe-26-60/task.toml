@@ -1,0 +1,28 @@
+schema_version = "1.4"
+source = "AssetOpsBench #709: synthetic record of SDTS development run 430059"
+artifacts = ["/app/answer.json"]
+
+[task]
+name = "assetopsbench/sensor-drift-430059-probe-26-60"
+description = "Review a sensor drift alarm on a temperature record (ambient probe 26.60 ± 0.25 °C)."
+keywords = ["sensor drift", "identifiability", "thermal model", "maintenance decision"]
+
+[metadata]
+issue = 709
+
+[verifier]
+timeout_sec = 120
+environment_mode = "separate"
+
+[verifier.environment]
+cpus = 1
+memory_mb = 1024
+
+[agent]
+timeout_sec = 1800
+user = "agent"
+
+[environment]
+build_timeout_sec = 900
+cpus = 2
+memory_mb = 4096
