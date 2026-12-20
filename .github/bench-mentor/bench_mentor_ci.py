@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -26,6 +27,8 @@ STAGE_2_LABEL = "bench-mentor:stage-2"
 MAX_COMMENT = 60_000  # GitHub allows 65,536 characters in a comment
 MAX_FINDINGS = 30  # in each group; the full report is in the run's artifact
 VERDICT_ORDER = ("BLOCKED", "NEEDS_WORK", "READY")
+# Folders of the runner that must not appear in a comment: the checkout, and the runner's home. Set by `comment`.
+HIDE: list[str] = []
 
 
 def changed_files(base: str, root: Path) -> list[str]:
@@ -91,6 +94,8 @@ def cmd_check(args) -> int:
 def _text(s: object, limit: int = 300) -> str:
     """Text from the pull request's files, safe in a comment: no HTML, no mentions, no line breaks, no table cells."""
     s = re.sub(r"\s+", " ", str(s)).strip()
+    for folder in HIDE:
+        s = s.replace(folder.rstrip("/") + "/", "").replace(folder.rstrip("/"), ".")
     s = s.replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|").replace("@", "@\u200b")
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
@@ -159,6 +164,7 @@ def cmd_comment(args) -> int:
     reports = [(json.loads(p.read_text()).get("suite", {}).get("path", p.stem), json.loads(p.read_text()))
                for p in sorted(out.glob("*.json"))]
     root = Path.cwd().resolve()
+    HIDE[:] = sorted({str(root), os.environ.get("GITHUB_WORKSPACE", ""), str(Path.home())} - {""}, key=len, reverse=True)
     reports = [(_relative(path, root), r) for path, r in reports]
     errors = [p.stem for p in sorted(out.glob("*.error"))]
     (out / "comment.md").write_text(render(reports, errors, args.stage))
