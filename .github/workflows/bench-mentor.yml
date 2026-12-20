@@ -26,7 +26,7 @@ jobs:
     runs-on: [self-hosted, bench-mentor]
     timeout-minutes: 180
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      BASE_REF: ${{ github.base_ref }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       STAGE: ${{ contains(github.event.pull_request.labels.*.name, 'bench-mentor:stage-2') && '2' || '1' }}
       CI_SCRIPT: .github/bench-mentor/bench_mentor_ci.py
@@ -36,9 +36,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # GitHub can build the merge commit on an older base, and the label event does not build it again. Thus take
+      # the script from the tip of the base branch, and the base for the diff from the merge commit itself.
+      - name: Get the script from the base branch
+        run: |
+          git show "origin/$BASE_REF:$CI_SCRIPT" > "$RUNNER_TEMP/bench_mentor_ci.py"
+          echo "CI_SCRIPT=$RUNNER_TEMP/bench_mentor_ci.py" >> "$GITHUB_ENV"
+
       - name: Find the changed tasks
         run: |
-          python3 "$CI_SCRIPT" changed --base "$BASE_SHA" > changed.json
+          python3 "$CI_SCRIPT" changed --base "$(git rev-parse HEAD^1)" > changed.json
           cat changed.json
 
       - name: Check them with bench-mentor (stage ${{ env.STAGE }})
