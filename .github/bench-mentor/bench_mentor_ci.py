@@ -186,9 +186,15 @@ def _problems(reports: list[tuple[str, dict]], blocking: bool) -> list[dict]:
             spec = catalog.get(cid, {})
             it = items.setdefault(cid, {"check": cid, "headline": PLAIN.get(cid) or f"Not true: {spec.get('rule', cid)}",
                                         "why": spec.get("why", ""), "fix": f.get("fix") or spec.get("fix", ""),
-                                        "tasks": [], "example": f.get("message", "")})
+                                        "tasks": [], "example": _short(f.get("message", ""))})
             it["tasks"].append(f.get("task") or "(all tasks)")
     return sorted(items.values(), key=lambda i: (-len(i["tasks"]), i["check"]))
+
+
+def _short(message: str) -> str:
+    """A finding's message without the command that failed: the job log has it, and it is long."""
+    head, sep, _ = str(message).partition(" Command: ")
+    return head.rstrip() + (" The job log has the command that failed." if sep else "")
 
 
 def _on(tasks: list[str]) -> str:
