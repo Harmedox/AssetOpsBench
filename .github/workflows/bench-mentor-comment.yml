@@ -1,0 +1,55 @@
+# Post the comment that bench-mentor.yml wrote, on the pull request it checked.
+#
+# A job for a pull request from a fork gets a read-only token, so it cannot comment. This workflow runs after it, from
+# the default branch, on a GitHub-hosted runner. It reads only the artifact's text and the pull request number, and it
+# never checks out or runs the pull request's code. GitHub runs a workflow_run workflow only from the default branch,
+# so merge this file there first.
+name: bench-mentor comment
+
+on:
+  workflow_run:
+    workflows: [bench-mentor]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: bench-mentor
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: bm
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- bench-mentor -->';
+            // The artifact comes from a job that ran the pull request's code: trust nothing in it but its shape.
+            const pr = Number(fs.readFileSync('bm/pr.txt', 'utf8').trim());
+            if (!Number.isInteger(pr) || pr <= 0) throw new Error('pr.txt does not hold a pull request number');
+            const { data: pull } = await github.rest.pulls.get({ ...context.repo, pull_number: pr });
+            const run = context.payload.workflow_run;
+            if (pull.head.sha !== run.head_sha) {
+              core.notice(`Pull request #${pr} has newer commits than run ${run.id}; no comment.`);
+              return;
+            }
+            let body = fs.readFileSync('bm/comment.md', 'utf8').slice(0, 60000);
+            if (!body.startsWith(marker)) body = `${marker}\n${body}`;
+            body += `\n<sub>[Run ${run.id}](${run.html_url}) on ${run.head_sha.slice(0, 7)}.</sub>\n`;
+            const comments = await github.paginate(github.rest.issues.listComments,
+              { ...context.repo, issue_number: pr, per_page: 100 });
+            const mine = comments.find(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number: pr, body });

@@ -1,0 +1,68 @@
+# Check the Harbor tasks that a pull request changes, on the self-hosted runner from ../runner/.
+#
+# Stage 1 (static checks, seconds) runs on each push. Stage 2 (builds each task, runs its solution and a no-op agent)
+# runs when a maintainer adds the label `bench-mentor:stage-2`, and on each push after that.
+#
+# This job runs code from the pull request on the runner, so it has no secrets and a read-only token. The comment is
+# posted by bench-mentor-comment.yml, which runs on a GitHub-hosted runner and does not run the pull request's code.
+# Set the repository to require approval for workflows from all outside contributors.
+name: bench-mentor
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-mentor-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # A label other than the stage 2 label changes nothing to check.
+    if: github.event.action != 'labeled' || github.event.label.name == 'bench-mentor:stage-2'
+    runs-on: [self-hosted, bench-mentor]
+    timeout-minutes: 180
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      STAGE: ${{ contains(github.event.pull_request.labels.*.name, 'bench-mentor:stage-2') && '2' || '1' }}
+      CI_SCRIPT: .github/bench-mentor/bench_mentor_ci.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the changed tasks
+        run: |
+          python3 "$CI_SCRIPT" changed --base "$BASE_SHA" > changed.json
+          cat changed.json
+
+      - name: Check them with bench-mentor (stage ${{ env.STAGE }})
+        id: check
+        run: |
+          set +e
+          python3 "$CI_SCRIPT" check --changed changed.json --stage "$STAGE" --out bm-out --env podman --concurrency 8
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Write the comment
+        if: always()
+        run: |
+          mkdir -p bm-out
+          python3 "$CI_SCRIPT" comment --out bm-out --pr "$PR_NUMBER" --stage "$STAGE"
+          cat bm-out/comment.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: bench-mentor
+          path: bm-out/
+          retention-days: 14
+
+      - name: Fail on a BLOCKED verdict
+        run: |
+          code='${{ steps.check.outputs.code }}'
+          [ "$code" = 0 ] || { echo "bench-mentor: exit $code (1 = BLOCKED, 2 = could not run)"; exit 1; }
