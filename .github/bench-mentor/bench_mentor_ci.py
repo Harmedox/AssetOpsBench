@@ -95,6 +95,10 @@ def _text(s: object, limit: int = 300) -> str:
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
+def _n(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
 def _code(s: object) -> str:
     return "`" + _text(s, 120).replace("`", "'") + "`"
 
@@ -114,8 +118,8 @@ def render(reports: list[tuple[str, dict]], errors: list[str], stage: int) -> st
         s = r.get("summary", {})
         tasks = {t: v for t, v in r.get("tasks", {}).items() if t != "(suite)"}
         lines += [f"### {_code(suite)}: `{r.get('verdict')}`", "",
-                  (f"{s.get('block_fail', 0)} blocking failures, {s.get('warn_fail', 0)} warnings, "
-                  f"{s.get('not_evaluated_block', 0)} blocking checks not run."), "",
+                  (f"{_n(s.get('block_fail', 0), 'blocking failure')}, {_n(s.get('warn_fail', 0), 'warning')}, "
+                  f"{_n(s.get('not_evaluated_block', 0), 'blocking check')} not run."), "",
                   "| Task | Status | Failed checks |", "|:--|:--|:--|"]
         for t, v in sorted(tasks.items()):
             failed = ", ".join(_code(c) for c in v.get("fail", [])) or "—"
@@ -130,13 +134,14 @@ def render(reports: list[tuple[str, dict]], errors: list[str], stage: int) -> st
             if f.get("fix"):
                 lines.append(f"  Fix: {_text(f.get('fix'))}")
         if others:
-            lines += ["", f"<details><summary>{len(others)} warnings and other findings</summary>", ""]
+            lines += ["", f"<details><summary>{_n(len(others), 'warning')} and other findings</summary>", ""]
             for f in others[:MAX_FINDINGS]:
                 lines.append(f"- {_code(f.get('check_id'))} ({_text(f.get('severity'))}) on "
                              f"{_code(f.get('task', '(suite)'))}: {_text(f.get('message'))}")
             lines += ["", "</details>"]
         if len(fails) > MAX_FINDINGS:
-            lines.append(f"\n{len(fails) - MAX_FINDINGS} more findings are in the report in this run's artifact.")
+            more = len(fails) - MAX_FINDINGS
+            lines.append(f"\n{_n(more, 'more finding')} {'is' if more == 1 else 'are'} in the report in this run's artifact.")
         lines.append("")
     if stage == 1:
         lines += [(f"A maintainer can add the label `{STAGE_2_LABEL}` to run stage 2: it builds each task and runs "
