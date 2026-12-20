@@ -1,0 +1,2 @@
+FROM python:3.11-slim@sha256:064f01707f2fc8b06bae86bb43875266c6e41bac7994e77ec5dc623c4a4d0545
+COPY . /tests/

@@ -1,0 +1,29 @@
+{
+  "sensor-drift-430059-no-probe": {
+    "checker_case": "case_1_no_probe",
+    "checker_status": "ABSTAIN_VERIFIED_AMBIGUITY",
+    "checker_recommended_action": "request_independent_ambient_measurement",
+    "healthy_hypothesis": "feasible",
+    "healthy_basis": "witness ambient path fits every reading within 0.295533 °C",
+    "drift_hypothesis": "feasible",
+    "drift_basis": "witness ambient path fits every reading within 0.299897 °C"
+  },
+  "sensor-drift-430059-probe-23-33": {
+    "checker_case": "case_2_drift_probe_23_33",
+    "checker_status": "CERTIFIED_HEALTHY_EXCLUDED",
+    "checker_recommended_action": "inspect_sensor_and_model_assumptions",
+    "healthy_hypothesis": "excluded",
+    "healthy_basis": "exclusion gap >= 2.354480 °C at the last sample",
+    "drift_hypothesis": "feasible",
+    "drift_basis": "witness ambient path fits every reading within 0.299897 °C and meets the probe"
+  },
+  "sensor-drift-430059-probe-26-60": {
+    "checker_case": "case_3_healthy_probe_26_60",
+    "checker_status": "HEALTHY_CONSISTENT",
+    "checker_recommended_action": "no_fault_alarm_healthy_consistent",
+    "healthy_hypothesis": "feasible",
+    "healthy_basis": "witness ambient path fits every reading within 0.295533 °C and meets the probe",
+    "drift_hypothesis": "excluded",
+    "drift_basis": "exclusion gap >= 2.786519 °C at the last sample"
+  }
+}
