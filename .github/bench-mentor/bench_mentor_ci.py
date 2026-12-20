@@ -8,6 +8,10 @@
 It uses only the Python standard library, and runs `bench-mentor` from PATH. Copy it into the repository, for
 example to `.github/bench-mentor/`, next to the workflows in `workflows/`.
 
+Each comment holds the result of its check in a hidden line. `comment` reads the last comment, and writes
+`action.txt`: `new` when the result changed (a problem fixed or new, or stage 2 ran), and `update` when it did not.
+A new comment starts with what changed since the last check, so the comments show the progress of the pull request.
+
 `check` exits 1 when a group of tasks is BLOCKED and 2 when bench-mentor could not run, like `bench-mentor` itself.
 The text of the comment comes from task files in the pull request, so `comment` escapes it: no HTML, no mentions.
 """
@@ -15,14 +19,18 @@ The text of the comment comes from task files in the pull request, so `comment` 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 MARKER = "<!-- bench-mentor -->"
+STATE = "<!-- bench-mentor-state:"  # the result of the check, in each comment, for the next check to compare with
+BOT = "github-actions[bot]"
 STAGE_2_LABEL = "bench-mentor:stage-2"
 MAX_COMMENT = 60_000  # GitHub allows 65,536 characters in a comment
 MAX_FINDINGS = 30  # in each group; the full report is in the run's artifact
@@ -188,7 +196,76 @@ def _on(tasks: list[str]) -> str:
     return shown + (f" and {len(set(tasks)) - 8} more" if len(set(tasks)) > 8 else "")
 
 
-def render(reports: list[tuple[str, dict]], errors: list[str], stage: int) -> str:
+def state(reports: list[tuple[str, dict]], errors: list[str], stage: int) -> dict:
+    """The result of this check, for the next check to compare with: each task's failed checks and their severity."""
+    fail: dict[str, dict[str, str]] = {}
+    plain: dict[str, str] = {}
+    for blocking in (True, False):
+        for it in _problems(reports, blocking):
+            plain[it["check"]] = it["headline"]
+            for t in it["tasks"]:
+                fail.setdefault(t, {})[it["check"]] = "block" if blocking else "warn"
+    tasks = sorted(t for _, r in reports for t in r.get("tasks", {}) if t != "(suite)")
+    return {"stage": stage, "tasks": tasks, "fail": fail, "plain": plain, "errors": sorted(errors)}
+
+
+def _same(a: dict, b: dict) -> bool:
+    return all(a.get(k) == b.get(k) for k in ("stage", "tasks", "fail", "errors"))
+
+
+def encode_state(st: dict) -> str:
+    return STATE + base64.b64encode(json.dumps(st, sort_keys=True).encode()).decode() + " -->"
+
+
+def decode_state(body: str) -> dict | None:
+    """The state in a comment, or None. The comment is the bot's, but its text came from a pull request: check the
+    shape, and escape all of it again before it goes into a comment."""
+    m = re.search(re.escape(STATE) + r"([A-Za-z0-9+/=]+) -->", body or "")
+    if not m:
+        return None
+    try:
+        st = json.loads(base64.b64decode(m.group(1)))
+    except ValueError:
+        return None
+    ok = (isinstance(st, dict) and st.get("stage") in (1, 2) and isinstance(st.get("fail"), dict)
+          and all(isinstance(v, dict) for v in st["fail"].values()) and isinstance(st.get("plain", {}), dict))
+    return st if ok else None
+
+
+def _since(base: dict, now: dict) -> list[str]:
+    """What changed since the last comment: problems fixed, problems new, and stage 2 that ran for the first time."""
+    def pairs(st: dict, sev: str) -> set[tuple[str, str]]:
+        return {(t, c) for t, cs in st.get("fail", {}).items() for c, v in cs.items() if v == sev}
+
+    def grouped(items: set[tuple[str, str]], plain: dict) -> list[str]:
+        by: dict[str, list[str]] = {}
+        for t, c in items:
+            by.setdefault(c, []).append(t)
+        return [f"  - {_text(plain.get(c) or c)} On {_on(ts)}. <sub>{_text(c)}</sub>" for c, ts in sorted(by.items())]
+
+    # A task that is no longer in the pull request is not "fixed": it is not checked now.
+    still_here = set(now.get("tasks", []))
+    lines = []
+    if base.get("stage") == 1 and now["stage"] == 2:
+        lines.append("- The deeper checks ran for the first time. They built each task and ran it.")
+    for sev, label in (("block", "Must fix"), ("warn", "Suggestions")):
+        old, new = pairs(base, sev), pairs(now, sev)
+        fixed = {(t, c) for t, c in old - new if t in still_here}
+        if fixed:
+            lines += [f"- **Fixed** ({label.lower()}):", *grouped(fixed, base.get("plain", {}))]
+        if new - old:
+            lines += [f"- **New** ({label.lower()}):", *grouped(new - old, now.get("plain", {}))]
+    n_open = len(pairs(now, "block"))
+    if lines:
+        lines.append(f"- Still to fix before the merge: {_n(n_open, 'problem')}." if n_open else
+                     "- No problem that blocks the merge is open now.")
+    return lines
+
+
+def render(reports: list[tuple[str, dict]], errors: list[str], stage: int, base: dict | None = None,
+           again: str = "") -> str:
+    """The comment. `base` is the result of the comment before this one, to show what changed. `again` is the commit
+    of a check that found the same result as this comment: the comment is updated, not posted again."""
     lines = [MARKER, "## bench-mentor checked the tasks in this pull request", ""]
     if not reports and not errors:
         lines += ["This pull request changes no Harbor task (no folder with a `task.toml`), so there is nothing to check."]
@@ -214,6 +291,11 @@ def render(reports: list[tuple[str, dict]], errors: list[str], stage: int) -> st
             "and the wrong answers in grader_cases/.")
     lines += [("bench-mentor looks for tasks that cannot run, graders that give wrong marks, and answers that the agent "
                f"can see. {what}"), ""]
+    if again:
+        lines += [f"<sub>Checked again on {_code(again[:7])}: the result is the same as before.</sub>", ""]
+    since = _since(base, state(reports, errors, stage)) if base else []
+    if since:
+        lines += ["### Since the last check", "", *since, ""]
 
     if blocks:
         lines += ["### Must fix", ""]
@@ -256,9 +338,35 @@ def render(reports: list[tuple[str, dict]], errors: list[str], stage: int) -> st
         lines.append(f"- {_code(name)}: bench-mentor could not run. See the job log.")
     lines += ["", "</details>"]
     body = "\n".join(lines) + "\n"
-    if len(body) > MAX_COMMENT:
-        body = body[: MAX_COMMENT - 200] + "\n\n…The comment is cut short. The full reports are in the run's artifact.\n"
-    return body
+    st = state(reports, errors, stage)
+    st["base"] = {k: v for k, v in (base or {}).items() if k != "base"} or None
+    tail = "\n" + encode_state(st) + "\n"
+    if len(body) + len(tail) > MAX_COMMENT:
+        body = body[: MAX_COMMENT - 200 - len(tail)] + "\n\n…The comment is cut short. The full reports are in the run's artifact.\n"
+    return body + tail
+
+
+def previous_comment(repo: str, pr: int, token: str = "") -> str | None:
+    """The body of the bot's last bench-mentor comment on the pull request, or None. A failure is not fatal: the check
+    then posts a new comment."""
+    found, page = None, 1
+    while page <= 20:
+        req = urllib.request.Request(f"https://api.github.com/repos/{repo}/issues/{pr}/comments?per_page=100&page={page}",
+                                     headers={"Accept": "application/vnd.github+json",
+                                              **({"Authorization": f"Bearer {token}"} if token else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                batch = json.load(resp)
+        except (OSError, ValueError) as exc:
+            print(f"bench-mentor: could not read the earlier comments ({exc}); posting a new one", file=sys.stderr)
+            return None
+        for c in batch:
+            if c.get("user", {}).get("login") == BOT and str(c.get("body", "")).startswith(MARKER):
+                found = c["body"]
+        if len(batch) < 100:
+            break
+        page += 1
+    return found
 
 
 def cmd_comment(args) -> int:
@@ -269,8 +377,23 @@ def cmd_comment(args) -> int:
     HIDE[:] = sorted({str(root), os.environ.get("GITHUB_WORKSPACE", ""), str(Path.home())} - {""}, key=len, reverse=True)
     reports = [(_relative(path, root), r) for path, r in reports]
     errors = [p.stem for p in sorted(out.glob("*.error"))]
-    (out / "comment.md").write_text(render(reports, errors, args.stage))
+    if args.previous:
+        prev_body = Path(args.previous).read_text() if Path(args.previous).is_file() else None
+    elif args.repo:
+        prev_body = previous_comment(args.repo, int(args.pr), os.environ.get("GITHUB_TOKEN", ""))
+    else:
+        prev_body = None
+    prev = decode_state(prev_body or "")
+    now = state(reports, errors, args.stage)
+    if prev is not None and _same(prev, now):
+        # The same result: update the last comment, and keep what it said changed since the one before it.
+        action, body = "update", render(reports, errors, args.stage, base=prev.get("base") or None, again=args.sha)
+    else:
+        action, body = "new", render(reports, errors, args.stage, base=prev)
+    (out / "comment.md").write_text(body)
+    (out / "action.txt").write_text(action + "\n")
     (out / "pr.txt").write_text(f"{int(args.pr)}\n")
+    print(f"bench-mentor: {action} comment")
     return 0
 
 
@@ -293,10 +416,13 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--out", required=True)
     k.add_argument("--env", default="podman")
     k.add_argument("--concurrency", type=int, default=8)
-    m = sub.add_parser("comment", help="Write comment.md and pr.txt from the reports")
+    m = sub.add_parser("comment", help="Write comment.md, action.txt and pr.txt from the reports")
     m.add_argument("--out", required=True)
     m.add_argument("--pr", required=True, type=int)
     m.add_argument("--stage", type=int, choices=(1, 2), default=1)
+    m.add_argument("--repo", default="", help="owner/name: read the last comment from GitHub (GITHUB_TOKEN if set)")
+    m.add_argument("--sha", default="", help="The pull request's head commit")
+    m.add_argument("--previous", default="", help="A file with the last comment, instead of --repo")
     args = ap.parse_args(argv)
     return {"changed": cmd_changed, "check": cmd_check, "comment": cmd_comment}[args.cmd](args)
 

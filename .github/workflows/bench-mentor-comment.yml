@@ -50,6 +50,8 @@ jobs:
             body += `\n<sub>[Run ${run.id}](${run.html_url}) on ${run.head_sha.slice(0, 7)}.</sub>\n`;
             const comments = await github.paginate(github.rest.issues.listComments,
               { ...context.repo, issue_number: pr, per_page: 100 });
-            const mine = comments.find(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(marker));
-            if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
+            // A new comment when the result changed, so the comments show the progress; else edit the last one.
+            const action = fs.existsSync('bm/action.txt') ? fs.readFileSync('bm/action.txt', 'utf8').trim() : 'new';
+            const last = comments.filter(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(marker)).pop();
+            if (action === 'update' && last) await github.rest.issues.updateComment({ ...context.repo, comment_id: last.id, body });
             else await github.rest.issues.createComment({ ...context.repo, issue_number: pr, body });
