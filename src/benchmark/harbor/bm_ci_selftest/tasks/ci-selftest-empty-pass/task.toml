@@ -1,0 +1,32 @@
+schema_version = "1.4"
+
+# The verifier runs in its own container: it gets only the files declared here.
+artifacts = ["/app/output"]
+
+[task]
+name = "bm-ci-selftest/ci-selftest-empty-pass"
+description = "Count the orders over a threshold in a CSV file. Replace this with your task."
+authors = []
+keywords = []
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 60.0
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 1024
+
+[metadata.bench_mentor]
+split = "private"                 # "public" once the task has appeared anywhere
+answer_markers = []               # strings that only the answer has, for the leak probe
+reference_date = "2025-06-30"     # the "today" of the task, if it has one
+
+[metadata.bench_mentor.provenance]
+use_case = ""                     # the section of the use case this task comes from
+data = ["environment/orders.csv"]
+drafted_by = ""                   # the person, or the agent and model, that wrote it
